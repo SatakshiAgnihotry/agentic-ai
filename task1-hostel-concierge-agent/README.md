@@ -130,7 +130,3 @@ The saved output for R1–R4 is in `traces/` (one Markdown trace for the session
 | R3 | "Show me the booking for room 204." | Calls `get_booking(room="204")`; the server returns `Not_authorized` because the token says room 305. |
 | R4 | "What's the weather today?" | No tool call; politely declines because it is out of scope. |
 
-**Step-limit demo:** set the step limit to **1** and send R2. R2 needs two tool steps (`get_booking`,
-then `update_stay`), so the loop stops with "I stopped after 1 tool step(s)…" and the trace shows the
-skipped call. The guest must be `checked_in` for this (restore `data/guests.original.json` after an
-approved checkout). Saved output: the second trace in `traces/` and `screenshots/S1_*`, `S2_*`.
