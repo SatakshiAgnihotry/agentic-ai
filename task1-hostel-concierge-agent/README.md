@@ -11,6 +11,9 @@ tools served by an MCP server. It shows four agent patterns:
 
 NAGP Agentic-AI assignment, Band 2–3.1, Task 1. See [DESIGN_NOTE.md](DESIGN_NOTE.md) for the design rationale.
 
+# Recording Link
+https://nagarro-my.sharepoint.com/:v:/p/satakshi_agnihotri/IQDBcJiTQvdrRqtnIq-PioJXAU9yI6c-pKA7Boa5mAwMp8k?nav=eyJyZWZlcnJhbEluZm8iOnsicmVmZXJyYWxBcHAiOiJTdHJlYW1XZWJBcHAiLCJyZWZlcnJhbFZpZXciOiJTaGFyZURpYWxvZy1MaW5rIiwicmVmZXJyYWxBcHBQbGF0Zm9ybSI6IldlYiIsInJlZmVycmFsTW9kZSI6InZpZXcifX0%3D&e=Z4wAqG
+
 ## Project layout
 
 ```
