@@ -7,6 +7,10 @@ The repository has two tasks. Each lives in its own folder with its own README a
 | 1 | [task1-hostel-concierge-agent](task1-hostel-concierge-agent) | **Sunrise Hostel Concierge.** A single AI agent that helps a signed-in guest look up their booking, check in and check out. | Python, LangChain, Gemini, MCP, Streamlit |
 | 2 | [task2-incident-response-n8n](task2-incident-response-n8n) | **ShopNow Smart Incident Response Agent.** An n8n workflow that tells a front-desk agent which team should handle a production incident and what to do first. | n8n, Gemini, Google Sheets |
 
+## Github Link
+
+https://github.com/SatakshiAgnihotry/agentic-ai
+
 ## Recording Link
 
 https://nagarro-my.sharepoint.com/:v:/p/satakshi_agnihotri/IQDBcJiTQvdrRqtnIq-PioJXAU9yI6c-pKA7Boa5mAwMp8k?nav=eyJyZWZlcnJhbEluZm8iOnsicmVmZXJyYWxBcHAiOiJTdHJlYW1XZWJBcHAiLCJyZWZlcnJhbFZpZXciOiJTaGFyZURpYWxvZy1MaW5rIiwicmVmZXJyYWxBcHBQbGF0Zm9ybSI6IldlYiIsInJlZmVycmFsTW9kZSI6InZpZXcifX0%3D&e=Z4wAqG
