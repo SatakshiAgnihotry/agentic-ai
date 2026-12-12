@@ -11,6 +11,10 @@ tools served by an MCP server. It shows four agent patterns:
 
 See [DESIGN_NOTE.md](DESIGN_NOTE.md) for the design rationale.
 
+## Github Link
+
+https://github.com/SatakshiAgnihotry/agentic-ai
+
 ## Recording Link
 https://nagarro-my.sharepoint.com/:v:/p/satakshi_agnihotri/IQDBcJiTQvdrRqtnIq-PioJXAU9yI6c-pKA7Boa5mAwMp8k?nav=eyJyZWZlcnJhbEluZm8iOnsicmVmZXJyYWxBcHAiOiJTdHJlYW1XZWJBcHAiLCJyZWZlcnJhbFZpZXciOiJTaGFyZURpYWxvZy1MaW5rIiwicmVmZXJyYWxBcHBQbGF0Zm9ybSI6IldlYiIsInJlZmVycmFsTW9kZSI6InZpZXcifX0%3D&e=Z4wAqG
 
