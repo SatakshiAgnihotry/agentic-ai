@@ -5,6 +5,10 @@ production incident, and what to do first**. The front desk types what they know
 masks personal and secret details, works out severity and urgency, and asks an AI agent to pick a team from a
 Google Sheets Team Directory. It then checks the agent's answer and returns a short summary.
 
+## Github Link
+
+https://github.com/SatakshiAgnihotry/agentic-ai
+
 ## Recording Link
 
 https://nagarro-my.sharepoint.com/:v:/p/satakshi_agnihotri/IQDBcJiTQvdrRqtnIq-PioJXAU9yI6c-pKA7Boa5mAwMp8k?nav=eyJyZWZlcnJhbEluZm8iOnsicmVmZXJyYWxBcHAiOiJTdHJlYW1XZWJBcHAiLCJyZWZlcnJhbFZpZXciOiJTaGFyZURpYWxvZy1MaW5rIiwicmVmZXJyYWxBcHBQbGF0Zm9ybSI6IldlYiIsInJlZmVycmFsTW9kZSI6InZpZXcifX0%3D&e=Z4wAqG
