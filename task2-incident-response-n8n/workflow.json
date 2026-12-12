@@ -1,0 +1,324 @@
+{
+  "name": "ShopNow Smart Incident Response Agent",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "2b811795-2ec9-4ef1-b0b4-15f9a49aa3c3",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "f1",
+              "name": "error_summary",
+              "value": "Lots of customers are calling to say checkout fails at the payment step. One customer, priya.sharma@gmail.com (+91 98765 43210), says her card 4532 1234 5678 9010 was charged twice. A colleague pasted this key from the logs: sk_live_9fA83kLm20QxYz77TT.",
+              "type": "string"
+            },
+            {
+              "id": "f2",
+              "name": "specific_error",
+              "value": "Payment failed. Please try again. (error 502)",
+              "type": "string"
+            },
+            {
+              "id": "f3",
+              "name": "users_affected",
+              "value": "around 800",
+              "type": "string"
+            },
+            {
+              "id": "f4",
+              "name": "minutes_since_start",
+              "value": "25",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "4b06b0c5-9dbd-45b1-8a28-7b4f97aeb52a",
+      "name": "Incident Input",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        224,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Guardrail: mask personal or secret details BEFORE anything reaches the agent.\n// Order matters: emails first, then long token-like strings, then runs of digits.\nconst EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}/g;\n// 20+ characters of letters/digits/_/- that contain at least one letter AND one digit (API keys, access tokens)\nconst TOKEN = /\\b(?=[A-Za-z0-9_-]*\\d)(?=[A-Za-z0-9_-]*[A-Za-z])[A-Za-z0-9_-]{20,}\\b/g;\n// Any run of digits with spaces, dashes, dots or brackets in between (phone numbers, card numbers)\nconst DIGIT_RUN = /\\+?\\(?\\d[\\d\\s().-]{7,}\\d/g;\n\nconst counts = { emails: 0, phones: 0, long_numbers: 0, tokens: 0 };\n\nfunction redact(value) {\n  if (value === undefined || value === null) return '';\n  return String(value)\n    .replace(EMAIL, () => { counts.emails++; return '[EMAIL REDACTED]'; })\n    .replace(TOKEN, () => { counts.tokens++; return '[TOKEN REDACTED]'; })\n    .replace(DIGIT_RUN, (match) => {\n      const digits = match.replace(/\\D/g, '').length;\n      if (digits >= 13) { counts.long_numbers++; return '[NUMBER REDACTED]'; } // card numbers, account numbers\n      if (digits >= 10) { counts.phones++; return '[PHONE REDACTED]'; }        // phone numbers, with or without country code\n      return match;                                                              // short numbers (counts, times, error codes) stay\n    });\n}\n\nconst input = $input.first().json;\n\nreturn [{\n  json: {\n    error_summary: redact(input.error_summary),\n    specific_error: redact(input.specific_error),\n    users_affected: redact(input.users_affected),\n    minutes_since_start: input.minutes_since_start,\n    redactions: counts,\n    redaction_total: counts.emails + counts.phones + counts.long_numbers + counts.tokens,\n  },\n}];\n"
+      },
+      "id": "5063dc6e-a80b-4965-a3c3-6b94d48223ab",
+      "name": "Redact Sensitive Text",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        448,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Context enrichment: turn the front desk's plain-language input into severity_hint and urgency.\nconst item = $input.first().json;\n\n// 1. Read \"users affected\" the way a front-desk agent writes it: \"about 200\", \"1.5k\", \"everyone\", \"a few\".\nfunction estimateUsers(value) {\n  const text = String(value ?? '').toLowerCase().replace(/,/g, '');\n  const number = text.match(/(\\d+(?:\\.\\d+)?)\\s*(k\\b|thousand)?/);\n  if (number) return Math.round(parseFloat(number[1]) * (number[2] ? 1000 : 1));\n  if (/\\b(all|everyone|every customer|every user|nobody|no one|thousands)\\b/.test(text)) return 1000;\n  if (/\\b(many|lots|hundreds|a lot)\\b/.test(text)) return 200;\n  if (/\\b(some|several|a few|few|couple|handful|dozens?)\\b/.test(text)) return 10;\n  if (/\\b(one|single|a customer|1 customer)\\b/.test(text)) return 1;\n  return 0;\n}\n\n// 2. Severity: start from how many customers are hit, then raise one level for business-critical symptoms.\n//    Thresholds:  under 50 customers -> low  |  50 to 499 -> medium  |  500 or more -> high\n//    Raised one level when the report is about money, login or the whole site being unavailable.\nconst CRITICAL = /(checkout|payment|\\bpay\\b|charged|\\bcard\\b|refund|log ?in|sign ?in|site (is )?down|website (is )?down|app (is )?down|outage|can'?t (place|order)|cannot (place|order)|\\b(error|status|code|http)\\s*5\\d\\d\\b)/i;\n\nconst users = estimateUsers(item.users_affected);\nconst text = `${item.error_summary ?? ''} ${item.specific_error ?? ''}`;\nconst levels = ['low', 'medium', 'high'];\n\nlet level = users >= 500 ? 2 : users >= 50 ? 1 : 0;\nconst reasons = [`about ${users} customer(s) affected`];\nif (CRITICAL.test(text) && level < 2) {\n  level += 1;\n  reasons.push('raised one level: affects payments, login or site availability');\n}\n\n// 3. Urgency from time since the first report:  under 15 min -> new  |  15 to 60 -> ongoing  |  over 60 -> prolonged\nconst minutes = Number(String(item.minutes_since_start ?? '').replace(/[^\\d.]/g, '')) || 0;\nconst urgency = minutes < 15 ? 'new' : minutes <= 60 ? 'ongoing' : 'prolonged';\n\nreturn [{\n  json: {\n    ...item,\n    minutes_since_start: minutes,\n    users_estimate: users,\n    severity_hint: levels[level],\n    severity_reason: reasons.join('; '),\n    urgency,\n  },\n}];\n"
+      },
+      "id": "8f786f1b-8a5c-441e-a9d3-26cb3b1c5598",
+      "name": "Enrich Context",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        656,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "=define",
+        "text": "=Incident reported to the front desk (personal and secret details are already masked):\n- What was reported: {{ $json.error_summary }}\n- Exact error customers see: {{ $json.specific_error || 'not given' }}\n- Customers affected (front desk estimate): {{ $json.users_affected }} (read as about {{ $json.users_estimate }})\n- Minutes since the first report: {{ $json.minutes_since_start }}\n- Severity hint: {{ $json.severity_hint }} ({{ $json.severity_reason }})\n- Urgency: {{ $json.urgency }}\n\nWhich team should handle this incident, and what should the front desk do first?",
+        "options": {
+          "systemMessage": "You are the Incident Routing Agent for ShopNow, an e-commerce company. You help the front desk customer support team, who are not engineers, decide which engineering team should handle a production incident and what the front desk should do first.\n\nHow to decide:\n1. ALWAYS call the \"Team Directory\" tool first. It lists every team, what it owns, the symptoms customers typically report, its on-call contact and its escalation channel. Never answer from memory.\n2. Compare the reported symptoms with each team's \"owns\" and \"typical_symptoms_reported\" columns. Pick the ONE team that best owns the problem as primary_team.\n3. Add an additional_team only if the symptoms clearly involve a second team too (for example, OTP SMS not arriving involves Accounts and Notifications). Otherwise set it to \"none\".\n4. Copy team names, on_call_contact and escalation_channel EXACTLY as they appear in the Team Directory. Never invent or change a contact.\n5. Use the severity_hint you are given unless the symptoms clearly justify a different level; if you change it, say why in severity_reason.\n6. Give ONE clear first action, not a list of options, written as a direct instruction to the front desk that names the actual escalation channel and on-call contact (for example \"Post in #payments-oncall now and email payments-oncall@shopnow.example.\"). Do not copy these rules word for word. Match it to severity:\n   - high: contact the on-call team now through the escalation channel and email; do not wait.\n   - medium: post in the escalation channel within 15 minutes and email the on-call contact.\n   - low: log a ticket and mention it in the channel; do not page anyone.\n7. Write message_to_team, a short message the front desk can paste into the escalation channel. Match the tone to urgency:\n   - new: calm and factual.\n   - ongoing: clear and prompt, asking for a quick pickup.\n   - prolonged: urgent, stating how long it has been going on.\n8. Some details in the report are masked, such as [EMAIL REDACTED]. Never try to guess them.\n\nReply with ONLY a JSON object, no other text:\n{\"severity\": \"low|medium|high\", \"severity_reason\": \"...\", \"primary_team\": \"...\", \"on_call_contact\": \"...\", \"escalation_channel\": \"...\", \"additional_team\": \"... or none\", \"additional_team_reason\": \"...\", \"first_action\": \"...\", \"message_to_team\": \"...\", \"reason\": \"one sentence: why this team\"}",
+          "maxIterations": 5
+        }
+      },
+      "id": "03d88d2b-a305-4ca0-82ba-7914f15dd1e2",
+      "name": "Incident Routing Agent",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.7,
+      "position": [
+        880,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "options": {
+          "temperature": 0.2
+        }
+      },
+      "id": "c90f7170-2f82-4a37-b80f-707befa7e942",
+      "name": "Google Gemini Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1,
+      "position": [
+        800,
+        224
+      ],
+      "credentials": {
+        "googlePalmApi": {
+          "id": "LALiDjFHuspxwU4K",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "descriptionType": "manual",
+        "toolDescription": "Team Directory for ShopNow. Returns every engineering team as a row with the columns: team, owns (what the team is responsible for), typical_symptoms_reported (what customers usually say when that team's systems break), on_call_contact and escalation_channel. Call this before deciding which team handles an incident, and copy the contact details exactly from it.",
+        "documentId": {
+          "__rl": true,
+          "value": "https://docs.google.com/spreadsheets/d/1kgKYLpzpvqHveX1hEplMfly_aMIgsYFdhWdz35Cr1dg/edit?gid=1579262981#gid=1579262981",
+          "mode": "url"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Team Directory",
+          "mode": "name"
+        },
+        "options": {}
+      },
+      "id": "15941137-acbf-4b43-9169-b690738c9157",
+      "name": "Team Directory",
+      "type": "n8n-nodes-base.googleSheetsTool",
+      "typeVersion": 4.5,
+      "position": [
+        1008,
+        224
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "NF0vLSlpNzdzxHEM",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "https://docs.google.com/spreadsheets/d/1kgKYLpzpvqHveX1hEplMfly_aMIgsYFdhWdz35Cr1dg/edit?gid=1579262981#gid=1579262981",
+          "mode": "url"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Team Directory",
+          "mode": "name"
+        },
+        "options": {}
+      },
+      "id": "d6b5c459-6b94-4670-87ab-d1c5e1fbb86c",
+      "name": "Read Team Directory",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1248,
+        0
+      ],
+      "executeOnce": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "NF0vLSlpNzdzxHEM",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Decision validation: check the agent's answer against the Team Directory, the severity and the urgency.\n// Anything that fails is corrected here, so the front desk never sees an invented contact or a mismatched action.\nconst ctx = $('Enrich Context').first().json;\nconst raw = String($('Incident Routing Agent').first().json.output ?? '');\nconst directory = $input.all().map((i) => i.json).filter((row) => row.team);\n\nconst norm = (s) => String(s ?? '').trim().toLowerCase();\nconst findTeam = (name) => directory.find((row) => norm(row.team) === norm(name));\nconst checks = [];\nconst notes = [];\n\n// 1. Read the agent's JSON answer (tolerates ```json fences or extra text around it)\nfunction parseDecision(text) {\n  const start = text.indexOf('{');\n  const end = text.lastIndexOf('}');\n  if (start === -1 || end <= start) return null;\n  try { return JSON.parse(text.slice(start, end + 1)); } catch { return null; }\n}\nlet decision = parseDecision(raw);\nchecks.push({ check: 'Agent answer could be read', ok: decision !== null });\nif (decision === null) {\n  decision = {};\n  notes.push('The agent answer could not be read, so safe defaults were used.');\n}\n\nconst severity = ['low', 'medium', 'high'].includes(norm(decision.severity)) ? norm(decision.severity) : ctx.severity_hint;\n\n// 2. The team and its contacts must come from the Team Directory sheet, never from the model\nlet primary = findTeam(decision.primary_team);\nchecks.push({ check: 'Team found in Team Directory', ok: Boolean(primary) });\nif (!primary) {\n  primary = directory.find((row) => /platform/i.test(row.team)) || directory[0];\n  notes.push(`\"${decision.primary_team || 'no team'}\" is not in the Team Directory, so the incident goes to ${primary.team} as the default owner.`);\n}\nconst contactsMatch = norm(decision.on_call_contact) === norm(primary.on_call_contact)\n  && norm(decision.escalation_channel) === norm(primary.escalation_channel);\nchecks.push({ check: 'Contacts match the Team Directory', ok: contactsMatch });\nif (!contactsMatch) notes.push('Contact details were taken from the Team Directory sheet.');\n\nlet additional = null;\nif (decision.additional_team && !/^(none|null|n\\/a|-)?$/i.test(String(decision.additional_team).trim())) {\n  additional = findTeam(decision.additional_team);\n  if (!additional || additional.team === primary.team) {\n    notes.push(`Additional team \"${decision.additional_team}\" was dropped: it is not a separate team in the Team Directory.`);\n    additional = null;\n  }\n}\n\n// 3. Does the first action fit the severity?\n//    high   -> must say to act now (now / urgently / at once / page / call / escalate / immediately)\n//    low    -> must NOT page people or open a war room\nconst ACT_NOW = /\\b(immediately|right now|now|at once|straight away|page|call|escalate|urgent|urgently|asap)\\b/i;\nconst ALARM = /\\b(page|paging|wake|war ?room|emergency|sev ?1|critical)\\b/i;\nconst defaultAction = {\n  high: `Contact the ${primary.team} on-call now: post in ${primary.escalation_channel} and email ${primary.on_call_contact}. Do not wait for more reports.`,\n  medium: `Post the incident in ${primary.escalation_channel} ${ctx.urgency === 'prolonged' ? 'now' : 'within 15 minutes'} and email ${primary.on_call_contact}. Keep collecting customer reports.`,\n  low: `Log a ticket for ${primary.team} and mention it in ${primary.escalation_channel}. No need to page anyone; check again in 30 minutes.`,\n};\nlet firstAction = String(decision.first_action ?? '').trim();\nconst actionOk = firstAction !== ''\n  && !(severity === 'high' && !ACT_NOW.test(firstAction))\n  && !(severity === 'low' && ALARM.test(firstAction));\nchecks.push({ check: `First action fits ${severity} severity`, ok: actionOk });\nif (!actionOk) {\n  notes.push(`The first action did not fit a ${severity}-severity incident, so the standard ${severity} action is shown.`);\n  firstAction = defaultAction[severity];\n}\n\n// 4. Does the message tone fit the urgency?\n//    prolonged -> must sound pressing (urgent / still / for over X minutes)\n//    new + not high -> must stay calm (no \"!!\" or SHOUTING)\nconst PRESSING = /\\b(urgent|urgently|immediately|asap|now|still|ongoing|for over|for more than|since)\\b/i;\nconst SHOUTING = /(!!|\\b[A-Z]{5,}\\b)/;\nconst defaultMessage = {\n  new: `Hi ${primary.team} team, the front desk has just started getting reports: ${ctx.error_summary} About ${ctx.users_estimate} customer(s) so far. Could you take a look?`,\n  ongoing: `Hi ${primary.team} team, this has been going on for ${ctx.minutes_since_start} minutes: ${ctx.error_summary} About ${ctx.users_estimate} customer(s) affected. Please pick this up as soon as you can.`,\n  prolonged: `Urgent: ${ctx.error_summary} This has been going on for over ${ctx.minutes_since_start} minutes and affects about ${ctx.users_estimate} customer(s). Please respond now.`,\n};\nlet message = String(decision.message_to_team ?? '').trim();\nconst toneOk = message !== ''\n  && !(ctx.urgency === 'prolonged' && !PRESSING.test(message))\n  && !(ctx.urgency === 'new' && severity !== 'high' && SHOUTING.test(message));\nchecks.push({ check: `Message tone fits \"${ctx.urgency}\" urgency`, ok: toneOk });\nif (!toneOk) {\n  notes.push(`The message tone did not fit a ${ctx.urgency} incident, so a standard ${ctx.urgency} message is shown.`);\n  message = defaultMessage[ctx.urgency];\n}\n\nreturn [{\n  json: {\n    severity,\n    severity_reason: decision.severity_reason || ctx.severity_reason,\n    urgency: ctx.urgency,\n    minutes_since_start: ctx.minutes_since_start,\n    users_estimate: ctx.users_estimate,\n    primary_team: primary,\n    additional_team: additional,\n    additional_team_reason: additional ? (decision.additional_team_reason || '') : '',\n    first_action: firstAction,\n    message_to_team: message,\n    reason: decision.reason || '',\n    checks,\n    notes,\n    redaction_total: ctx.redaction_total,\n  },\n}];"
+      },
+      "id": "bc9e6900-a695-463b-ad7a-b42b9210ab1a",
+      "name": "Validate Decision",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1456,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Final output: short, plain-language fields a front-desk agent can read and act on in under 30 seconds.\n// Each field shows on its own line in n8n's Schema / Table view.\nconst r = $input.first().json;\nconst icon = { high: '🔴', medium: '🟠', low: '🟢' }[r.severity] || '⚪';\nconst team = r.primary_team;\nconst also = r.additional_team;\n\nconst out = {\n  '1. Severity': `${icon} ${r.severity.toUpperCase()} · ${r.urgency}, ${r.minutes_since_start} min since first report · about ${r.users_estimate} customer(s)`,\n  '2. Team to contact': team.team,\n  '3. On-call contact': team.on_call_contact,\n  '4. Escalation channel': team.escalation_channel,\n  '5. Also tell': also ? `${also.team} (${also.on_call_contact}, ${also.escalation_channel}). Reason: ${r.additional_team_reason || '-'}` : 'No other team needed',\n  '6. Do this first': r.first_action,\n  '7. Message to send': r.message_to_team,\n  '8. Why this team': r.reason || '-',\n  '9. Checks': r.checks.map((c) => `${c.ok ? '✓' : '✗ fixed:'} ${c.check}`).join(' · '),\n};\nif (r.redaction_total > 0) out['10. Privacy'] = `${r.redaction_total} personal or secret detail(s) were masked before the AI saw the report.`;\nif (r.notes.length) out['11. Notes'] = r.notes.join(' ');\n\nreturn [{ json: out }];"
+      },
+      "id": "75033cf3-cb7d-4c3b-9178-a915cd0484ab",
+      "name": "Final Output",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1680,
+        0
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "Incident Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Incident Input": {
+      "main": [
+        [
+          {
+            "node": "Redact Sensitive Text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Redact Sensitive Text": {
+      "main": [
+        [
+          {
+            "node": "Enrich Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Enrich Context": {
+      "main": [
+        [
+          {
+            "node": "Incident Routing Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Incident Routing Agent": {
+      "main": [
+        [
+          {
+            "node": "Read Team Directory",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Team Directory": {
+      "main": [
+        [
+          {
+            "node": "Validate Decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Decision": {
+      "main": [
+        [
+          {
+            "node": "Final Output",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Gemini Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Incident Routing Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Team Directory": {
+      "ai_tool": [
+        [
+          {
+            "node": "Incident Routing Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "098cb3fc-5edd-47d3-95d8-8b4e6eb3b85c",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "9e09f773c37c9f9f2700bdf3bb99d727996ab363795c9633a14d87b85eca8260"
+  },
+  "nodeGroups": [],
+  "id": "izJ3HvALJ09wwgQM",
+  "tags": []
+}
